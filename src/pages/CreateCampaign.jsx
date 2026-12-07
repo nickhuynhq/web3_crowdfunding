@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ethers } from "ethers";
+import { toWei } from "thirdweb";
 
 import { CustomButton, FormField, Loader } from "../components";
 import { checkIfImage } from "../utils";
@@ -35,7 +35,7 @@ const CreateCampaign = () => {
         // Call smart contract
         await createCampaign({
           ...form,
-          target: ethers.utils.parseUnits(form.target, 18),
+          target: toWei(form.target),
         });
 
         setIsLoading(false);

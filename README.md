@@ -45,12 +45,13 @@ $ cd web3_crowdfunding
 $ npm install
 ```
 
-3. Create your own .env file
+3. Create your own .env file. The contract (from [web3_crowdfunding_server](https://github.com/nickhuynhq/web3_crowdfunding_server)) must be deployed on Sepolia.
 ```
+VITE_CLIENT_ID=<YOUR_THIRDWEB_CLIENT_ID>
 VITE_CONTRACT_ADDRESS=<YOUR_CONTRACT_ADDRESS>
 ```
 
-4. Run the app
+4. Run the app (requires Node 22)
 
 ```bash
 $ npm run dev

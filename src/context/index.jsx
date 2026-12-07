@@ -2,50 +2,81 @@ import React, { useContext, createContext } from "react";
 import toast from 'react-hot-toast';
 
 import {
-  useAddress,
-  useContract,
-  useMetamask,
-  useContractWrite,
+  createThirdwebClient,
+  getContract,
+  prepareContractCall,
+  readContract,
+  sendAndConfirmTransaction,
+  toEther,
+  toWei,
+} from "thirdweb";
+import { sepolia } from "thirdweb/chains";
+import {
+  useActiveAccount,
+  useActiveWallet,
+  useConnect,
   useDisconnect,
-} from "@thirdweb-dev/react";
-import { ethers } from "ethers";
+} from "thirdweb/react";
+import { createWallet } from "thirdweb/wallets";
 import { useNavigate } from "react-router-dom";
+
+export const client = createThirdwebClient({
+  clientId: import.meta.env.VITE_CLIENT_ID,
+});
+
+const contract = getContract({
+  client,
+  chain: sepolia,
+  address: import.meta.env.VITE_CONTRACT_ADDRESS,
+});
+
+const CAMPAIGN_TUPLE =
+  "(address owner, string title, string category, string description, uint256 target, uint256 deadline, uint256 amountCollected, string image, address[] donators, uint256[] donations)";
 
 const StateContext = createContext();
 
 
 export const StateContextProvider = ({ children }) => {
   const navigate = useNavigate();
-  
-  // Connect with smart contract
-  const { contract } = useContract(`${import.meta.env.VITE_CONTRACT_ADDRESS}`);
 
-  // Call write function
-  const { mutateAsync: createCampaign } = useContractWrite(
-    contract,
-    "createCampaign"
-  );
-
-  const address = useAddress();
+  const account = useActiveAccount();
+  const address = account?.address;
 
   // Connect to smart wallet
-  const connect = useMetamask();
+  const { connect: connectWallet } = useConnect();
+  const connect = () =>
+    connectWallet(async () => {
+      const wallet = createWallet("io.metamask");
+      await wallet.connect({ client });
+      return wallet;
+    });
 
   // Disconnect to smart wallet
-  const disconnect = useDisconnect();
+  const wallet = useActiveWallet();
+  const { disconnect: disconnectWallet } = useDisconnect();
+  const disconnect = () => {
+    if (wallet) disconnectWallet(wallet);
+    return true;
+  };
 
   const publishCampaign = async (form) => {
     try {
-      const data = await createCampaign([
-        address, // owner
-        form.title, // title
-        form.category,
-        form.description,
-        form.target,
-        new Date(form.deadline).getTime(), // deadline
-        form.image,
-      ]);
-      
+      const transaction = prepareContractCall({
+        contract,
+        method:
+          "function createCampaign(address _owner, string _title, string _category, string _description, uint256 _target, uint256 _deadline, string _image) returns (uint256)",
+        params: [
+          address, // owner
+          form.title, // title
+          form.category,
+          form.description,
+          form.target,
+          BigInt(new Date(form.deadline).getTime()), // deadline
+          form.image,
+        ],
+      });
+      await sendAndConfirmTransaction({ transaction, account });
+
       toast.success("Campaign published successfully! 🎉")
       console.log("Contract Call Success");
     } catch (error) {
@@ -55,18 +86,19 @@ export const StateContextProvider = ({ children }) => {
   };
 
   const getCampaigns = async () => {
-    const campaigns = await contract.call("getCampaigns");
+    const campaigns = await readContract({
+      contract,
+      method: `function getCampaigns() view returns (${CAMPAIGN_TUPLE}[])`,
+    });
 
     const parsedCampaigns = campaigns.map((campaign, i) => ({
       owner: campaign.owner,
       title: campaign.title,
       category: campaign.category,
       description: campaign.description,
-      target: ethers.utils.formatEther(campaign.target.toString()),
-      deadline: campaign.deadline.toNumber(),
-      amountCollected: ethers.utils.formatEther(
-        campaign.amountCollected.toString()
-      ),
+      target: toEther(campaign.target),
+      deadline: Number(campaign.deadline),
+      amountCollected: toEther(campaign.amountCollected),
       image: campaign.image,
       pId: i,
     }));
@@ -78,7 +110,7 @@ export const StateContextProvider = ({ children }) => {
     const allCampaigns = await getCampaigns();
 
     const filteredCampaigns = allCampaigns.filter(
-      (campaign) => campaign.owner === userAddress
+      (campaign) => campaign.owner.toLowerCase() === userAddress?.toLowerCase()
     );
 
     return filteredCampaigns;
@@ -97,41 +129,41 @@ export const StateContextProvider = ({ children }) => {
   const donate = async (pId, amount) => {
 
     try {
-      const data = await contract.call("donateToCampaign", pId, {
-        value: ethers.utils.parseEther(amount),
+      const transaction = prepareContractCall({
+        contract,
+        method: "function donateToCampaign(uint256 _id) payable",
+        params: [BigInt(pId)],
+        value: toWei(amount),
       });
+      const data = await sendAndConfirmTransaction({ transaction, account });
       toast.success("Transaction processed successfully! 🎉")
       navigate('/')
       return data;
-      
+
     } catch (error) {
-      if(error.reason.includes("insufficient")){
+      const reason = error?.message ?? "";
+      if (reason.toLowerCase().includes("insufficient")) {
         toast.error("Insufficient Funds")
       } else {
         toast.error("Unable to make transaction, please try again later.")
       }
-      console.log(error.reason)
-      return error.reason
+      console.log(reason)
+      return reason
     }
   };
 
   const getDonations = async (pId) => {
-    const donations = await contract.call("getDonators", pId);
-    const numberOfDonations = donations[0].length;
+    const [donators, donations] = await readContract({
+      contract,
+      method:
+        "function getDonators(uint256 _id) view returns (address[], uint256[])",
+      params: [BigInt(pId)],
+    });
 
-    let parsedDonations = [];
-
-    for (let i = 0; i < numberOfDonations; i++) {
-      parsedDonations = [
-        ...parsedDonations,
-        {
-          donator: donations[0][i],
-          donation: ethers.utils.formatEther(donations[1][i].toString()),
-        },
-      ];
-    }
-
-    return parsedDonations;
+    return donators.map((donator, i) => ({
+      donator,
+      donation: toEther(donations[i]),
+    }));
   };
 
   return (
